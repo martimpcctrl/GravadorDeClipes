@@ -16,7 +16,7 @@ class Config
     public int Seconds = 30, Bitrate = 192, MicVolume = 100;
     public bool Nvda = true, Mp3 = true;
     public bool Replay = false;  // guardar sempre os últimos minutos; desligado, só grava quando o usuário manda
-    public bool GameOnly = false, GameName = true, Warn = true, Level = true, Trim = false;
+    public bool GameOnly = false, GameName = true, Warn = true, Level = true, Trim = false, Update = true;
     public int MicMode = 0;      // 0 desligado, 1 misturado, 2 arquivo separado
     public string MicId = "";    // vazio = padrão do Windows
     public Keys[] Hot = (Keys[])DefaultHot.Clone();
@@ -59,6 +59,7 @@ class Config
             else if (k == "nome_jogo") c.GameName = n != 0;
             else if (k == "aviso") c.Warn = n != 0;
             else if (k == "mesmo_volume") c.Level = n != 0;
+            else if (k == "atualizar") c.Update = n != 0;
             else if (k == "tirar_silencio") c.Trim = n != 0;
             else if (k == "kbps" && Array.IndexOf(Bitrates, n) >= 0) c.Bitrate = n;
             else if (k == "microfone" && n >= 0 && n <= 2) c.MicMode = n;
@@ -72,7 +73,7 @@ class Config
     {
         File.WriteAllLines(path, new[] { "tempo=" + Length, "segundos=" + Seconds, B("nvda", Nvda), B("sempre", Replay), B("mp3", Mp3),
             "kbps=" + Bitrate, "microfone=" + MicMode, "volume=" + MicVolume, "dispositivo=" + MicId,
-            B("so_jogo", GameOnly), B("nome_jogo", GameName), B("aviso", Warn), B("mesmo_volume", Level), B("tirar_silencio", Trim),
+            B("so_jogo", GameOnly), B("nome_jogo", GameName), B("aviso", Warn), B("mesmo_volume", Level), B("tirar_silencio", Trim), B("atualizar", Update),
             "atalho1=" + (int)Hot[0], "atalho2=" + (int)Hot[1], "atalho3=" + (int)Hot[2], "atalho4=" + (int)Hot[3] });
     }
 }

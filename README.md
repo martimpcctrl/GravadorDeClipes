@@ -15,13 +15,25 @@ Gravador de áudio para Windows, feito para quem joga audiogames com leitor de t
 
 Só grava quando você manda. Existe uma opção, desligada de fábrica, para guardar sempre os últimos minutos.
 
+## Instalar
+
+Baixe e abra o [instalador](https://github.com/martimpcctrl/GravadorDeClipes/releases/latest/download/InstalarGravadorDeClipes.exe). Não pede senha de administrador.
+
+O programa não tem assinatura digital, então o Windows pode mostrar um aviso na primeira vez. Nesse caso, escolha "Mais informações" e depois "Executar assim mesmo".
+
+Ao abrir, ele procura versões novas aqui no GitHub e pergunta se você quer atualizar. Dá para desligar isso nas configurações, na aba Geral.
+
+Os clipes ficam em Documentos, na pasta GravadorDeClipes. Desinstalar não apaga os clipes.
+
 ## Requisitos
 
 Windows 11 de 64 bits. Não precisa instalar nada: o programa usa o .NET Framework 4.8 e os codificadores que já vêm no Windows.
 
 ## Como compilar
 
-Execute `compilar.bat`. Ele usa o compilador C# do próprio Windows e cria `GravadorDeClipes.exe` na mesma pasta.
+Execute `compilar.bat`. Ele usa o compilador C# do próprio Windows e cria o programa e o instalador na mesma pasta.
+
+Para publicar uma versão nova, aumente o número em `codigo/Atualizador.cs`, compile e crie uma release com a marca `v` mais o número, como `v1.0.1`, com os dois arquivos .exe.
 
 ## Teclas
 
@@ -48,3 +60,7 @@ Outras:
 
 - Alt: menus. Ctrl+P: configurações. F1: ajuda.
 - Esc: esconder a janela. Alt+F4: fechar o programa.
+
+## Licença
+
+MIT. Veja o arquivo LICENSE.

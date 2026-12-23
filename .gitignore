@@ -4,3 +4,5 @@ config.txt
 melhores.txt
 marcas.txt
 *.exe
+*.nova
+*.antiga

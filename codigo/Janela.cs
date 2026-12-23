@@ -194,12 +194,12 @@ class HotkeyBox : TextBox
 
 class SettingsDialog : RowDialog
 {
-    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "GravadorDeClipes";
+    const string RunKey = Setup.RunKey, RunName = Setup.RunName;
     static readonly int[] Volumes = { 25, 50, 75, 100, 150, 200, 300, 400 };
     readonly TabControl tabs = new TabControl();
     readonly ComboBox length, duration, source, format, mic, device, volume;
     readonly NumericUpDown other = new NumericUpDown { Minimum = Config.MinLength, Maximum = Config.MaxLength };
-    readonly CheckBox replay, warn, name, nvda, level, trim, startup;
+    readonly CheckBox replay, warn, name, nvda, level, trim, startup, update;
     readonly HotkeyBox[] hot = new HotkeyBox[4];
     readonly List<string> ids = new List<string>();
     readonly Config cfg;
@@ -263,6 +263,7 @@ class SettingsDialog : RowDialog
         bool on = false;
         try { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) on = k != null && k.GetValue(RunName) != null; } catch (Exception) { }
         startup = Check("&Iniciar escondido junto com o Windows", on);
+        update = Check("&Procurar versão nova ao abrir", c.Update);
 
         tallest = Math.Max(tallest, y); host = this;
         tabs.SetBounds(6, 6, 612, tallest + 42); y = tabs.Bottom;
@@ -298,7 +299,7 @@ class SettingsDialog : RowDialog
         c.Seconds = Config.Durations[duration.SelectedIndex];
         c.Mp3 = format.SelectedIndex < 3; if (c.Mp3) c.Bitrate = Config.Bitrates[format.SelectedIndex];
         c.Warn = warn.Checked; c.GameOnly = source.SelectedIndex == 1; c.GameName = name.Checked;
-        c.Replay = replay.Checked; c.Nvda = nvda.Checked; c.Level = level.Checked; c.Trim = trim.Checked;
+        c.Replay = replay.Checked; c.Nvda = nvda.Checked; c.Level = level.Checked; c.Trim = trim.Checked; c.Update = update.Checked;
         c.MicMode = mic.SelectedIndex; c.MicId = ids[device.SelectedIndex]; c.MicVolume = Volumes[volume.SelectedIndex];
         for (int i = 0; i < 4; i++) c.Hot[i] = hot[i].Value;
         return c;
@@ -333,11 +334,13 @@ class MainForm : Form
     Config cfg;
     int markStart = -1, markEnd = -1; string markFile, lastVideo;
     bool preview; // tocando só para conferir o trecho
-    bool startHidden, begun;
+    bool startHidden, begun, updating;
+    Release found; // versão nova esperando a janela ser usada
 
-    public MainForm(string dir, bool hidden)
+    readonly bool updated;
+    public MainForm(string dir, bool hidden, bool updated = false)
     {
-        startHidden = hidden;
+        startHidden = hidden; this.updated = updated;
         configPath = Path.Combine(dir, "config.txt");
         bestPath = Path.Combine(dir, "melhores.txt");
         marksPath = Path.Combine(dir, "marcas.txt");
@@ -396,7 +399,9 @@ class MainForm : Form
                 Item("&Renomear", Rename, Shortcut.F2),
                 Item("A&pagar", Delete, Shortcut.Del) }),
             new MenuItem("C&onfigurações", new[] { Item("&Abrir configurações", Settings, Shortcut.CtrlP) }),
-            new MenuItem("A&juda", new[] { Item("&Teclas do programa", Help, Shortcut.F1) }) });
+            new MenuItem("A&juda", new[] { Item("&Teclas do programa", Help, Shortcut.F1),
+                Item("&Procurar versão nova", delegate { LookForUpdate(true); }),
+                Item("&Sobre", delegate { MessageBox.Show(this, "Gravador de Clipes, versão " + Updater.Current + ".\nCódigo livre, licença MIT.\ngithub.com/martimpcctrl/GravadorDeClipes", "Sobre"); }) }) });
 
         tray.Icon = SystemIcons.Application; tray.Text = Text; tray.Visible = true;
         tray.Click += delegate { ShowMe(); };
@@ -438,8 +443,11 @@ class MainForm : Form
         string failed = Hotkeys();
         Say(cfg.Replay ? "Pronto. Guardando os últimos minutos." : "Pronto. Não está gravando. " + Config.KeyText(cfg.Hot[0]) + " começa a gravar.");
         Try(LoadBest); Try(LoadMarks);
+        if (updated) Say("Atualizado para a versão " + Updater.Current + ".");
         Reload(null);
         Try(rec.Start);
+        Updater.CleanOld(); Try(Setup.RefreshVersion);
+        if (cfg.Update) LookForUpdate(false);
         if (failed != "") { Sounds.Error.Play(); Say("Outro programa já usa estes atalhos, então eles não vão funcionar aqui:" + failed); }
     }
     void FreeHotkeys() { for (int i = 1; i <= 7; i++) UnregisterHotKey(Handle, i); }
@@ -461,7 +469,7 @@ class MainForm : Form
         return failed;
     }
     protected override void OnShown(EventArgs e) { base.OnShown(e); list.Focus(); }
-    protected override void OnActivated(EventArgs e) { base.OnActivated(e); if (begun) Reload(null); }
+    protected override void OnActivated(EventArgs e) { base.OnActivated(e); if (begun) { Reload(null); Ui(OfferUpdate); } }
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         if (e.CloseReason == CloseReason.UserClosing && rec.Recording &&
@@ -485,6 +493,7 @@ class MainForm : Form
             if (id == 1) ToggleRecord(); else if (id == 2) ShowMe(); else if (id == 3) SaveClip(); else if (id == 4) MarkMoment();
         }
         else if (m.Msg == Program.ShowMsg) ShowMe();
+        else if (m.Msg == Program.CloseMsg && !rec.Recording && Application.OpenForms.Count == 1) Ui(Close); // pedido do instalador
         base.WndProc(ref m);
     }
     protected override bool ProcessCmdKey(ref Message m, Keys k)
@@ -493,6 +502,47 @@ class MainForm : Form
         // Na caixa Situação, Ctrl+C copia o texto, não o arquivo.
         if (k == (Keys.Control | Keys.C) && status.Focused) { status.Copy(); return true; }
         return base.ProcessCmdKey(ref m, k);
+    }
+
+    // ---------- Atualização ----------
+    void LookForUpdate(bool asked)
+    {
+        if (asked) Say("Procurando versão nova.");
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            try
+            {
+                var r = Updater.Find();
+                Ui(delegate
+                {
+                    found = r;
+                    if (r != null) OfferUpdate(); else if (asked) Say("Você já tem a versão mais nova, " + Updater.Current + ".");
+                });
+            }
+            catch (Exception e) { if (asked) Ui(delegate { Sounds.Error.Play(); Say("Não deu certo: " + e.Message); }); }
+        });
+    }
+    // Só pergunta com esta janela em uso, para nunca interromper um jogo ou uma gravação.
+    void OfferUpdate()
+    {
+        if (found == null || updating || rec.Recording || Form.ActiveForm != this) return;
+        var r = found; found = null;
+        if (MessageBox.Show(this, "Há uma versão nova, " + r.Version + ". A sua é a " + Updater.Current + ".\n\n" + (r.Notes == "" ? "" : r.Notes + "\n\n") + "Quer atualizar agora?", "Atualização", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+        updating = true; Say("Baixando a versão nova.");
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            try
+            {
+                Updater.Download(r);
+                Ui(delegate
+                {
+                    updating = false;
+                    if (rec.Recording) { found = r; Say("A atualização espera a gravação terminar."); return; }
+                    Try(delegate { Updater.Swap(); Close(); });
+                });
+            }
+            catch (Exception e) { Ui(delegate { updating = false; Sounds.Error.Play(); Say("Não consegui atualizar: " + e.Message); }); }
+        });
     }
 
     // ---------- Gravação ----------
@@ -820,16 +870,33 @@ static class Program
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
     public static readonly int ShowMsg = RegisterWindowMessage("GravadorDeClipes.Mostrar");
 
+    public static readonly int CloseMsg = RegisterWindowMessage("GravadorDeClipes.Fechar");
+
+    // Pede para a cópia aberta fechar. Ela recusa se estiver gravando.
+    public static bool CloseRunning()
+    {
+        PostMessage((IntPtr)0xFFFF, CloseMsg, IntPtr.Zero, IntPtr.Zero);
+        for (int i = 0; i < 50; i++)
+        {
+            try { using (Mutex.OpenExisting("GravadorDeClipes.Unico")) { } } catch (WaitHandleCannotBeOpenedException) { return true; }
+            Thread.Sleep(100);
+        }
+        return false;
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
+        string arg = args.Length > 0 ? args[0] : "";
+        if (arg == "--desinstalar") { Setup.Uninstall(); return; }
+        if (arg == "--atualizado") CloseRunning(); // espera a versão antiga terminar
         bool first;
         using (var mutex = new Mutex(true, "GravadorDeClipes.Unico", out first))
         {
             if (!first) { AllowSetForegroundWindow(-1); PostMessage((IntPtr)0xFFFF, ShowMsg, IntPtr.Zero, IntPtr.Zero); return; }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm(AppDomain.CurrentDomain.BaseDirectory, args.Length > 0 && args[0] == "--escondido"));
+            Application.Run(new MainForm(Setup.DataFolder(), arg == "--escondido", arg == "--atualizado"));
         }
     }
 }
