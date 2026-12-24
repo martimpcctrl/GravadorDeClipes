@@ -12,7 +12,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Gravador de Clipes")]
 [assembly: AssemblyProduct("Gravador de Clipes")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 class Release { public Version Version; public string Url, Hash, Notes; }
 
@@ -80,6 +80,26 @@ static class Updater
         Process.Start(new ProcessStartInfo(Exe, "--atualizado") { UseShellExecute = false });
     }
     public static void CleanOld() { try { File.Delete(Exe + ".antiga"); } catch (Exception) { } }
+}
+
+// Novidades de cada versão, do arquivo NOVIDADES.txt, que vai dentro do programa.
+static class News
+{
+    public static string All()
+    {
+        using (var r = new StreamReader(typeof(News).Assembly.GetManifestResourceStream("novidades"), System.Text.Encoding.UTF8)) return r.ReadToEnd().Replace("\r", "").Trim();
+    }
+    // Só o que veio depois da versão "seen".
+    public static string Since(string seen)
+    {
+        Version old; if (!Version.TryParse(seen, out old)) old = new Version(1, 0, 0);
+        var o = new List<string>();
+        foreach (string part in All().Split(new[] { "\n\n" }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            Version v; if (Version.TryParse(part.Split('\n')[0].Replace("Versão ", ""), out v) && v > old) o.Add(part);
+        }
+        return string.Join("\n\n", o.ToArray());
+    }
 }
 
 // Dados da instalação, usados pelo programa e pelo instalador.

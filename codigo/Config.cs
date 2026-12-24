@@ -22,6 +22,7 @@ class Config
     public int Before = 15, After = 5; // segundos em volta da marca, no clipe automático
     public bool Remember = false;      // repetir abertura e música no mini editor
     public string Intro = "", Music = "";
+    public string Seen = "";           // última versão com as novidades já mostradas
     public Keys[] Hot = (Keys[])DefaultHot.Clone();
 
     public Config Copy() { var c = (Config)MemberwiseClone(); c.Hot = (Keys[])Hot.Clone(); return c; }
@@ -54,6 +55,7 @@ class Config
             if (k == "dispositivo") c.MicId = v;
             else if (k == "abertura") c.Intro = v;
             else if (k == "musica") c.Music = v;
+            else if (k == "versao") c.Seen = v;
             else if (!num) continue;
             else if (k == "lembrar") c.Remember = n != 0;
             else if (k == "antes_marca" && n >= 1 && n <= 300) c.Before = n;
@@ -83,6 +85,6 @@ class Config
             "kbps=" + Bitrate, "microfone=" + MicMode, "volume=" + MicVolume, "dispositivo=" + MicId,
             B("so_jogo", GameOnly), B("nome_jogo", GameName), B("aviso", Warn), B("mesmo_volume", Level), B("tirar_silencio", Trim), B("atualizar", Update),
             "atalho1=" + (int)Hot[0], "atalho2=" + (int)Hot[1], "atalho3=" + (int)Hot[2], "atalho4=" + (int)Hot[3], "atalho5=" + (int)Hot[4], "atalho6=" + (int)Hot[5],
-            "antes_marca=" + Before, "depois_marca=" + After, B("lembrar", Remember), "abertura=" + Intro, "musica=" + Music });
+            "antes_marca=" + Before, "depois_marca=" + After, B("lembrar", Remember), "abertura=" + Intro, "musica=" + Music, "versao=" + Seen });
     }
 }

@@ -254,10 +254,12 @@ class Recorder
         finally { Marshal.FreeHGlobal(pv); Marshal.FreeHGlobal(prm); }
     }
 
+    // Hora em que o último pacote foi captado, em 100 ns, no relógio do Stopwatch. 0 se o Windows não disser.
+    [ThreadStatic] static long stamp;
     // Lê pacotes até "stop" pedir para parar. "idle" roda a cada volta.
     public static void Read(IAudioClient client, uint flags, Action ok, Func<bool> stop, Action<byte[], int> data, Action idle)
     {
-        IAudioCaptureClient cap = null;
+        IAudioCaptureClient cap = null; IntPtr when = Marshal.AllocHGlobal(8);
         using (var ev = new AutoResetEvent(false))
         try
         {
@@ -279,7 +281,9 @@ class Recorder
                 while (next > 0)
                 {
                     IntPtr p; uint frames, fl;
-                    cap.GetBuffer(out p, out frames, out fl, IntPtr.Zero, IntPtr.Zero);
+                    Marshal.WriteInt64(when, 0);
+                    cap.GetBuffer(out p, out frames, out fl, IntPtr.Zero, when);
+                    stamp = (fl & 4) != 0 ? 0 : Marshal.ReadInt64(when); // 4: hora inválida
                     int n = (int)frames * 4;
                     if (buf.Length < n) buf = new byte[n];
                     if ((fl & 2) != 0) Array.Clear(buf, 0, n); else Marshal.Copy(p, buf, 0, n);
@@ -293,6 +297,7 @@ class Recorder
         }
         finally
         {
+            Marshal.FreeHGlobal(when);
             if (cap != null) Marshal.ReleaseComObject(cap);
             Marshal.ReleaseComObject(client);
         }
@@ -304,11 +309,22 @@ class Recorder
         // Com a voz do NVDA incluída, ficam de fora só os sons deste programa.
         var now0 = seg; int game = now0 == null || cfg.Replay ? 0 : now0.Game;
         bool nvda = cfg.Nvda || game != 0; int skip = nvda ? 0 : NvdaPid();
-        var clock = Stopwatch.StartNew();
+        var clock = Stopwatch.StartNew(); double zero = 0; long expect = 0; // hora do começo do arquivo e do próximo pacote
         long written = 0, lastPacket = 0, lastCheck = 0;
         Read(ActivateProcess(game != 0 ? game : skip != 0 ? skip : Process.GetCurrentProcess().Id, game != 0), 0x00020000u, ok,
             delegate { return quit || restartSys || !Needed || !cfg.Replay && seg != now0; },
-            delegate(byte[] b, int n) { AppendSys(b, n); written += n / 4; lastPacket = clock.ElapsedMilliseconds; },
+            delegate(byte[] b, int n)
+            {
+                // Se o Windows pulou um pedaço, completa com silêncio, para a gravação não encolher e o vídeo não desencontrar.
+                if (stamp != 0)
+                {
+                    if (zero == 0) zero = stamp - written * 1e7 / Rate;
+                    long late = (long)((stamp - zero) * Rate / 1e7) - written;
+                    if (expect != 0 && stamp - expect > 50000 && late > Rate / 200 && late < Rate) { AppendSys(new byte[late * 4], (int)late * 4); written += late; }
+                    expect = stamp + n / 4 * 10000000L / Rate;
+                }
+                AppendSys(b, n); written += n / 4; lastPacket = clock.ElapsedMilliseconds;
+            },
             delegate
             {
                 // Sem som tocando podem não chegar dados: completa com silêncio para manter o tempo certo.

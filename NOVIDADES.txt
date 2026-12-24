@@ -1,0 +1,18 @@
+Versão 1.2.0
+- O tempo da gravação ficou mais exato: pedacinhos de som que o Windows pulava não encurtam mais o clipe.
+- As novidades agora aparecem em uma janela para ler linha por linha, antes e depois de atualizar. Elas também ficam no menu Ajuda.
+
+Versão 1.1.0
+- Ctrl+Alt+I pausa a gravação e continua, no mesmo arquivo.
+- Ctrl+Alt+H fala, com a voz do NVDA, há quanto tempo está gravando.
+- Na lista, Shift com as setas anda 1 segundo, e Ctrl com as setas anda 1 décimo.
+- F marca o fim do corte. Ctrl+R cria um clipe sem o trecho escolhido.
+- A põe ou tira uma marca. C cria um clipe em volta da marca, e Shift+C cria um para cada marca.
+- Os cortes levam as marcas junto.
+- Dá para mostrar só os clipes de um jogo.
+- O menu Gravação mostra o espaço usado e limpa clipes antigos.
+- O mini editor pode lembrar a abertura e a música.
+- Sons de aviso novos.
+
+Versão 1.0.0
+- Primeira versão pública.

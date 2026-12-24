@@ -36,7 +36,7 @@ Windows 11 de 64 bits. Não precisa instalar nada: o programa usa o .NET Framewo
 
 Execute `compilar.bat`. Ele usa o compilador C# do próprio Windows e cria o programa e o instalador na mesma pasta.
 
-Para publicar uma versão nova, aumente o número em `codigo/Atualizador.cs`, compile e crie uma release com a marca `v` mais o número, como `v1.0.1`, com os dois arquivos .exe.
+Para publicar uma versão nova, aumente o número em `codigo/Atualizador.cs`, escreva o que mudou em `NOVIDADES.txt`, compile e crie uma release com a marca `v` mais o número, como `v1.0.1`, com os dois arquivos .exe.
 
 ## Teclas
 

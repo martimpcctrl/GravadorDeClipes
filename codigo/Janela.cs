@@ -92,11 +92,14 @@ class RenameDialog : RowDialog
 // Texto de ajuda que dá para ler linha por linha com as setas.
 class HelpDialog : RowDialog
 {
-    public HelpDialog(string title, string text) : base(title)
+    // Com "yes", vira uma pergunta, com esse texto no botão.
+    public HelpDialog(string title, string text, string yes = null) : base(title)
     {
         var box = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Text = text.Replace("\n", "\r\n"), AccessibleName = title };
         box.SetBounds(12, y, 573, 400); Controls.Add(box); y += 400;
-        Buttons(); ((Button)CancelButton).Visible = false; CancelButton = AcceptButton; box.Select(0, 0);
+        Buttons(); box.Select(0, 0);
+        if (yes == null) { ((Button)CancelButton).Visible = false; CancelButton = AcceptButton; return; }
+        ((Button)AcceptButton).Text = yes; ((Button)CancelButton).Text = "Agora &não"; AcceptButton = null;
     }
 }
 
@@ -374,14 +377,19 @@ class MainForm : Form
     bool startHidden, begun, updating;
     Release found; // versão nova esperando a janela ser usada
 
-    readonly bool updated;
+    readonly bool updated; string news = ""; // novidades esperando a janela ser usada
     public MainForm(string dir, bool hidden, bool updated = false)
     {
         startHidden = hidden; this.updated = updated;
         configPath = Path.Combine(dir, "config.txt");
         bestPath = Path.Combine(dir, "melhores.txt");
         marksPath = Path.Combine(dir, "marcas.txt");
-        cfg = Config.Load(configPath);
+        bool known = File.Exists(configPath); cfg = Config.Load(configPath);
+        if (cfg.Seen != Updater.Current.ToString())
+        {
+            if (known) news = News.Since(cfg.Seen); // quem está começando não precisa ver o que mudou
+            cfg.Seen = Updater.Current.ToString(); Try(delegate { cfg.Save(configPath); });
+        }
         rec = new Recorder(Path.Combine(dir, "Clipes"), cfg);
         rec.OnError = delegate(string m) { Ui(delegate { Sounds.Error.Play(); Say(m); UpdateRecord(); }); };
         rec.OnTimeUp = delegate { Ui(delegate { Sounds.End.Play(); Say("O tempo acabou. Salvando o arquivo."); UpdateRecord(); }); };
@@ -450,6 +458,7 @@ class MainForm : Form
                 Item("A&pagar", Delete, Shortcut.Del) }),
             new MenuItem("C&onfigurações", new[] { Item("&Abrir configurações", Settings, Shortcut.CtrlP) }),
             new MenuItem("A&juda", new[] { Item("&Teclas do programa", Help, Shortcut.F1),
+                Item("&Novidades das versões", delegate { using (var d = new HelpDialog("Novidades das versões", News.All())) d.ShowDialog(this); }),
                 Item("&Procurar versão nova", delegate { LookForUpdate(true); }),
                 Item("&Sobre", delegate { MessageBox.Show(this, "Gravador de Clipes, versão " + Updater.Current + ".\nCódigo livre, licença MIT.\ngithub.com/martimpcctrl/GravadorDeClipes", "Sobre"); }) }) });
 
@@ -527,7 +536,7 @@ class MainForm : Form
         return failed;
     }
     protected override void OnShown(EventArgs e) { base.OnShown(e); list.Focus(); }
-    protected override void OnActivated(EventArgs e) { base.OnActivated(e); if (begun) { Reload(null); Ui(OfferUpdate); } }
+    protected override void OnActivated(EventArgs e) { base.OnActivated(e); if (begun) { Reload(null); Ui(ShowNews); Ui(OfferUpdate); } }
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         if (e.CloseReason == CloseReason.UserClosing && rec.Recording &&
@@ -580,12 +589,20 @@ class MainForm : Form
             catch (Exception e) { if (asked) Ui(delegate { Sounds.Error.Play(); Say("Não deu certo: " + e.Message); }); }
         });
     }
+    // Depois de atualizar, mostra uma vez o que mudou.
+    void ShowNews()
+    {
+        if (news == "" || rec.Recording || Form.ActiveForm != this) return;
+        string n = news; news = "";
+        using (var d = new HelpDialog("Novidades desta versão", "O Gravador de Clipes foi atualizado. O que mudou:\n\n" + n)) d.ShowDialog(this);
+    }
     // Só pergunta com esta janela em uso, para nunca interromper um jogo ou uma gravação.
     void OfferUpdate()
     {
         if (found == null || updating || rec.Recording || Form.ActiveForm != this) return;
         var r = found; found = null;
-        if (MessageBox.Show(this, "Há uma versão nova, " + r.Version + ". A sua é a " + Updater.Current + ".\n\n" + (r.Notes == "" ? "" : r.Notes + "\n\n") + "Quer atualizar agora?", "Atualização", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+        using (var d = new HelpDialog("Atualização", "Há uma versão nova, " + r.Version + ". A sua é a " + Updater.Current + ".\n\n" + (r.Notes == "" ? "" : r.Notes + "\n\n") + "Quer atualizar agora?", "&Atualizar agora"))
+            if (d.ShowDialog(this) != DialogResult.OK) return;
         updating = true; Say("Baixando a versão nova.");
         ThreadPool.QueueUserWorkItem(delegate
         {
