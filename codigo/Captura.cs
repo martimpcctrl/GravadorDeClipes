@@ -121,7 +121,8 @@ class Segment
     public string Title, Name, Base;
     public WavFile Sys; public SideFile Mic, Voice;
     public long Limit;        // tamanho em que a gravação para sozinha; 0 = sem limite
-    public bool Warned;
+    public bool Warned, Paused;
+    public long Gap;          // bytes que passaram em pausa e ficaram fora do arquivo
     public int Game;          // processo do jogo; 0 = todo o som do computador
     public readonly List<int> Marks = new List<int>(); // em ms
     public string SysPath { get { return Base + ".sistema.wav"; } }
@@ -363,6 +364,7 @@ class Recorder
         {
             sys.Write(b, 0, n);
             if (seg == null) return;
+            if (seg.Paused) { seg.Gap += n; return; }
             if (seg.Limit > 0 && seg.Sys.Bytes + n >= seg.Limit)
             {
                 var t = seg; seg = null;
@@ -390,7 +392,7 @@ class Recorder
             if (diff > BytesPerSec * 3 / 10) t.SilenceTo(Math.Max(sys.Total - n, t.Total));
             else if (diff < -BytesPerSec / 2) return;
             var f = seg == null ? null : file(seg);
-            if (f != null) f.Write(t.Total, b, n);
+            if (f != null && !seg.Paused) f.Write(t.Total - seg.Gap, b, n);
             t.Write(b, 0, n);
         });
     }
@@ -429,6 +431,25 @@ class Recorder
     public void StartFile(string title, int game)
     {
         lock (sync) if (seg == null) OpenSegment(title, cfg.Replay ? 0 : game, (long)cfg.Length * BytesPerSec);
+    }
+    // Pausa ou continua. Devolve se ficou em pausa.
+    public bool TogglePause()
+    {
+        lock (sync)
+        {
+            if (seg == null) throw new Exception("só dá para pausar durante a gravação.");
+            return seg.Paused = !seg.Paused;
+        }
+    }
+    // Segundos já gravados e limite (0 = sem limite). Falso se não estiver gravando.
+    public bool Progress(out double done, out double limit, out bool paused)
+    {
+        lock (sync)
+        {
+            done = limit = 0; paused = false;
+            if (seg == null) return false;
+            done = seg.Sys.Bytes / (double)BytesPerSec; limit = seg.Limit / (double)BytesPerSec; paused = seg.Paused; return true;
+        }
     }
     // Marca o momento atual. Devolve quantas marcas há, ou 0 se não estiver gravando.
     public int Mark()

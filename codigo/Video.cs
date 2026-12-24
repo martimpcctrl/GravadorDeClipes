@@ -276,19 +276,41 @@ static class Studio
         MF.Decode(path, delegate(byte[] b, int n) { o.Write(b, 0, n); });
         // Suaviza as pontas para não dar estalo na emenda.
         long end = o.Position; int f = (int)Math.Min(Fade, (end - start) / 8) * 4;
-        var e = new byte[f];
-        for (int side = 0; side < 2; side++)
-        {
-            long at = side == 0 ? start : end - f;
-            o.Position = at; Output.Fill(o, e);
-            for (int i = 0; i < f; i += 2)
-            {
-                int s = (short)(e[i] | e[i + 1] << 8), k = side == 0 ? i : f - i;
-                s = (int)((long)s * k / f); e[i] = (byte)s; e[i + 1] = (byte)(s >> 8);
-            }
-            o.Position = at; o.Write(e, 0, f);
-        }
+        Ramp(o, start, f, true); Ramp(o, end - f, f, false);
         o.Position = end;
+    }
+    // Faz o volume subir ou descer em "f" bytes.
+    static void Ramp(Stream o, long at, int f, bool up)
+    {
+        var e = new byte[f];
+        o.Position = at; Output.Fill(o, e);
+        for (int i = 0; i < f; i += 2)
+        {
+            int s = (short)(e[i] | e[i + 1] << 8), k = up ? i : f - i;
+            s = (int)((long)s * k / f); e[i] = (byte)s; e[i + 1] = (byte)(s >> 8);
+        }
+        o.Position = at; o.Write(e, 0, f);
+    }
+    // Novo clipe sem o trecho de "from" a "to", em ms, com o resto emendado.
+    public static string Remove(string folder, string path, int from, int to, Config c)
+    {
+        string temp = Path.Combine(folder, "Em andamento"); Directory.CreateDirectory(temp);
+        c = c.Copy(); c.Mp3 = path.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase);
+        using (var pcm = new FileStream(Path.Combine(temp, Guid.NewGuid().ToString("N") + ".pcm"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 65536, FileOptions.DeleteOnClose))
+        {
+            long a = (long)from * Recorder.BytesPerSec / 1000 & ~3L, b = (long)to * Recorder.BytesPerSec / 1000 & ~3L, at = 0;
+            MF.Decode(path, delegate(byte[] d, int n)
+            {
+                long s = at, e = at + n; at = e;
+                if (s < a) pcm.Write(d, 0, (int)(Math.Min(e, a) - s));
+                if (e > b) { int k = (int)Math.Max(0, b - s); pcm.Write(d, k, n - k); }
+            });
+            if (pcm.Length < Recorder.BytesPerSec / 10) throw new Exception("não sobraria nada do clipe.");
+            long joint = Math.Min(a, pcm.Length); int f = (int)Math.Min(Fade * 4, Math.Min(joint, pcm.Length - joint)) & ~3;
+            Ramp(pcm, joint - f, f, false); Ramp(pcm, joint, f, true);
+            pcm.Position = 0;
+            return Output.Encode(folder, temp, Path.GetFileNameWithoutExtension(path) + " sem trecho", new Mix(new Source(pcm, 100)), c);
+        }
     }
     // kind: 0 áudio, 1 vídeo deitado, 2 vídeo em pé. Devolve o arquivo criado.
     public static string Create(string folder, List<string> clips, string title, string sub, int kind, Config c)

@@ -8,8 +8,11 @@ Gravador de áudio para Windows, feito para quem joga audiogames com leitor de t
 - Grava o microfone junto com o jogo ou em arquivo separado.
 - Para sozinho no tempo escolhido e avisa 5 segundos antes do fim.
 - Salva em MP3 ou WAV, com o nome do jogo no arquivo.
-- Marca momentos durante a gravação.
-- Corta clipes e junta os melhores momentos.
+- Pausa e continua, e fala há quanto tempo está gravando.
+- Marca momentos durante a gravação ou depois, e cria clipes em volta das marcas.
+- Corta clipes com precisão de um décimo de segundo, tira pedaços do meio e junta os melhores momentos.
+- Mostra só os clipes de um jogo.
+- Mostra o espaço usado e manda clipes antigos para a Lixeira.
 - Cria vídeos com título, deitados ou em pé.
 - Tem um mini editor com vídeo de abertura, narração e música.
 
@@ -42,14 +45,18 @@ Em qualquer lugar, com o programa aberto (podem ser trocadas nas configurações
 - Ctrl+Alt+G: gravar; de novo, parar e salvar.
 - Ctrl+Alt+V: mostrar a janela.
 - Ctrl+Alt+P: marcar um momento durante a gravação.
+- Ctrl+Alt+I: pausar a gravação e continuar.
+- Ctrl+Alt+H: falar, com a voz do NVDA, há quanto tempo está gravando.
 
 Na lista de clipes:
 
 - Enter ou Espaço: tocar ou pausar.
-- Setas esquerda e direita: voltar ou avançar 5 segundos.
+- Setas esquerda e direita: voltar ou avançar 5 segundos. Com Shift, 1 segundo. Com Ctrl, 1 décimo.
 - N e P: próxima marca e marca anterior.
-- M: memorizar onde o corte começa. Parar com Espaço marca o fim.
-- Ctrl+T: ouvir o trecho. Ctrl+S: salvar o trecho como novo clipe.
+- A: pôr uma marca neste ponto, ou tirar a que estiver nele.
+- C: criar um clipe em volta da marca mais próxima. Shift+C: um clipe para cada marca.
+- M: memorizar onde o corte começa. Parar com Espaço marca o fim, e F marca o fim no ponto atual.
+- Ctrl+T: ouvir o trecho. Ctrl+S: salvar o trecho como novo clipe. Ctrl+R: criar um clipe sem o trecho.
 - B: pôr ou tirar dos melhores momentos. Ctrl+B: juntar.
 - E: mini editor.
 - V: salvar como vídeo com título.
@@ -64,3 +71,7 @@ Outras:
 ## Licença
 
 MIT. Veja o arquivo LICENSE.
+
+Os sons de aviso, na pasta `sons`, são do pacote Interface Sounds, de Kenney (https://kenney.nl), com licença CC0.
+
+A biblioteca `nvdaControllerClient64.dll`, na pasta `biblioteca`, é da NV Access e usa a licença LGPL 2.1. O código dela está em https://github.com/nvaccess/nvda.

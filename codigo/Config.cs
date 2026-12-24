@@ -9,8 +9,8 @@ class Config
     public static readonly int[] Lengths = { 15, 30, 60, 120, 300, 600, 0 };
     public const int MinLength = 5, MaxLength = 18000;
     const Keys CA = Keys.Control | Keys.Alt;
-    // Gravar, mostrar janela, salvar o que já passou, marcar momento
-    public static readonly Keys[] DefaultHot = { CA | Keys.G, CA | Keys.V, CA | Keys.S, CA | Keys.P };
+    // Gravar, mostrar janela, salvar o que já passou, marcar momento, pausar, falar o tempo
+    public static readonly Keys[] DefaultHot = { CA | Keys.G, CA | Keys.V, CA | Keys.S, CA | Keys.P, CA | Keys.I, CA | Keys.H };
 
     public int Length = 30;      // segundos gravados a cada atalho; 0 = até apertar de novo
     public int Seconds = 30, Bitrate = 192, MicVolume = 100;
@@ -19,6 +19,9 @@ class Config
     public bool GameOnly = false, GameName = true, Warn = true, Level = true, Trim = false, Update = true;
     public int MicMode = 0;      // 0 desligado, 1 misturado, 2 arquivo separado
     public string MicId = "";    // vazio = padrão do Windows
+    public int Before = 15, After = 5; // segundos em volta da marca, no clipe automático
+    public bool Remember = false;      // repetir abertura e música no mini editor
+    public string Intro = "", Music = "";
     public Keys[] Hot = (Keys[])DefaultHot.Clone();
 
     public Config Copy() { var c = (Config)MemberwiseClone(); c.Hot = (Keys[])Hot.Clone(); return c; }
@@ -49,7 +52,12 @@ class Config
             string k = eq > 0 ? l.Substring(0, eq) : i == 0 ? "segundos" : i == 1 ? "nvda" : "", v = l.Substring(eq + 1);
             int n; bool num = int.TryParse(v, out n);
             if (k == "dispositivo") c.MicId = v;
+            else if (k == "abertura") c.Intro = v;
+            else if (k == "musica") c.Music = v;
             else if (!num) continue;
+            else if (k == "lembrar") c.Remember = n != 0;
+            else if (k == "antes_marca" && n >= 1 && n <= 300) c.Before = n;
+            else if (k == "depois_marca" && n >= 0 && n <= 300) c.After = n;
             else if (k == "segundos" && Array.IndexOf(Durations, n) >= 0) c.Seconds = n;
             else if (k == "tempo" && (n == 0 || n >= MinLength && n <= MaxLength)) c.Length = n;
             else if (k == "nvda") c.Nvda = n != 0;
@@ -64,7 +72,7 @@ class Config
             else if (k == "kbps" && Array.IndexOf(Bitrates, n) >= 0) c.Bitrate = n;
             else if (k == "microfone" && n >= 0 && n <= 2) c.MicMode = n;
             else if (k == "volume" && n >= 10 && n <= 400) c.MicVolume = n;
-            else if (k.StartsWith("atalho") && k.Length == 7 && k[6] >= '1' && k[6] <= '4' && GoodHot((Keys)n)) c.Hot[k[6] - '1'] = (Keys)n;
+            else if (k.StartsWith("atalho") && k.Length == 7 && k[6] >= '1' && k[6] <= '6' && GoodHot((Keys)n)) c.Hot[k[6] - '1'] = (Keys)n;
         }
         return c;
     }
@@ -74,6 +82,7 @@ class Config
         File.WriteAllLines(path, new[] { "tempo=" + Length, "segundos=" + Seconds, B("nvda", Nvda), B("sempre", Replay), B("mp3", Mp3),
             "kbps=" + Bitrate, "microfone=" + MicMode, "volume=" + MicVolume, "dispositivo=" + MicId,
             B("so_jogo", GameOnly), B("nome_jogo", GameName), B("aviso", Warn), B("mesmo_volume", Level), B("tirar_silencio", Trim), B("atualizar", Update),
-            "atalho1=" + (int)Hot[0], "atalho2=" + (int)Hot[1], "atalho3=" + (int)Hot[2], "atalho4=" + (int)Hot[3] });
+            "atalho1=" + (int)Hot[0], "atalho2=" + (int)Hot[1], "atalho3=" + (int)Hot[2], "atalho4=" + (int)Hot[3], "atalho5=" + (int)Hot[4], "atalho6=" + (int)Hot[5],
+            "antes_marca=" + Before, "depois_marca=" + After, B("lembrar", Remember), "abertura=" + Intro, "musica=" + Music });
     }
 }

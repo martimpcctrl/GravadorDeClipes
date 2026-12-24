@@ -6,6 +6,7 @@ using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 using System.Windows.Forms.Automation;
@@ -86,6 +87,35 @@ class RenameDialog : RowDialog
     readonly TextBox box = new TextBox();
     public string Value { get { return box.Text.Trim(); } }
     public RenameDialog(string name) : base("Renomear clipe") { box.Text = name; Row("&Novo nome:", box); Buttons(); box.SelectAll(); }
+}
+
+// Texto de ajuda que dá para ler linha por linha com as setas.
+class HelpDialog : RowDialog
+{
+    public HelpDialog(string title, string text) : base(title)
+    {
+        var box = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Text = text.Replace("\n", "\r\n"), AccessibleName = title };
+        box.SetBounds(12, y, 573, 400); Controls.Add(box); y += 400;
+        Buttons(); ((Button)CancelButton).Visible = false; CancelButton = AcceptButton; box.Select(0, 0);
+    }
+}
+
+// Espaço usado e limpeza de clipes antigos.
+class CleanDialog : RowDialog
+{
+    readonly NumericUpDown days = new NumericUpDown { Minimum = 1, Maximum = 3650, Value = 30 };
+    readonly CheckBox keep = new CheckBox { Text = "&Poupar os melhores momentos", Checked = true }, videos = new CheckBox { Text = "Incluir também os &vídeos criados" };
+    public int Days { get { return (int)days.Value; } }
+    public bool Keep { get { return keep.Checked; } }
+    public bool Videos { get { return videos.Checked; } }
+    public CleanDialog(string used) : base("Espaço usado e limpeza")
+    {
+        Row("&Espaço usado:", new TextBox { ReadOnly = true, Text = used });
+        Row("&Limpar o que tem mais de quantos dias:", days);
+        foreach (var c in new[] { keep, videos }) { c.SetBounds(12, y, 570, 30); Controls.Add(c); y += 34; }
+        Buttons(); ((Button)AcceptButton).Text = "Li&mpar"; ((Button)CancelButton).Text = "Fechar"; AcceptButton = null;
+    }
+    public static string Amount(long b) { return b < 1000000 ? "menos de 1 MB" : b < 1000000000 ? b / 1000000 + " MB" : (b / 1e9).ToString("0.0") + " GB"; }
 }
 
 class VideoDialog : RowDialog
@@ -200,7 +230,8 @@ class SettingsDialog : RowDialog
     readonly ComboBox length, duration, source, format, mic, device, volume;
     readonly NumericUpDown other = new NumericUpDown { Minimum = Config.MinLength, Maximum = Config.MaxLength };
     readonly CheckBox replay, warn, name, nvda, level, trim, startup, update;
-    readonly HotkeyBox[] hot = new HotkeyBox[4];
+    readonly NumericUpDown before = new NumericUpDown { Minimum = 1, Maximum = 300 }, after = new NumericUpDown { Minimum = 0, Maximum = 300 };
+    readonly HotkeyBox[] hot = new HotkeyBox[6];
     readonly List<string> ids = new List<string>();
     readonly Config cfg;
     int tallest;
@@ -250,8 +281,8 @@ class SettingsDialog : RowDialog
         volume = Combo("V&olume do microfone:", vi < 0 ? 3 : vi, Array.ConvertAll(Volumes, delegate(int v) { return v + "%"; }));
 
         Page("Atalhos");
-        string[] what = { "&Gravar e parar:", "&Mostrar a janela:", "&Salvar o que já passou:", "Marcar um m&omento:" };
-        for (int i = 0; i < 4; i++)
+        string[] what = { "&Gravar e parar:", "&Mostrar a janela:", "&Salvar o que já passou:", "Marcar um m&omento:", "&Pausar e continuar:", "Falar o &tempo de gravação:" };
+        for (int i = 0; i < hot.Length; i++)
         {
             hot[i] = new HotkeyBox(c.Hot[i], Config.DefaultHot[i]) { AccessibleDescription = "Aperte o novo atalho. Backspace volta ao padrão." };
             Row(what[i], hot[i]);
@@ -264,6 +295,8 @@ class SettingsDialog : RowDialog
         try { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) on = k != null && k.GetValue(RunName) != null; } catch (Exception) { }
         startup = Check("&Iniciar escondido junto com o Windows", on);
         update = Check("&Procurar versão nova ao abrir", c.Update);
+        before.Value = c.Before; after.Value = c.After;
+        Row("Clipe da marca, segundos &antes:", before); Row("Clipe da marca, segundos &depois:", after);
 
         tallest = Math.Max(tallest, y); host = this;
         tabs.SetBounds(6, 6, 612, tallest + 42); y = tabs.Bottom;
@@ -282,7 +315,7 @@ class SettingsDialog : RowDialog
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         if (DialogResult == DialogResult.OK)
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < hot.Length; i++)
                 for (int j = 0; j < i; j++)
                     if (hot[i].Value == hot[j].Value)
                     {
@@ -301,7 +334,8 @@ class SettingsDialog : RowDialog
         c.Warn = warn.Checked; c.GameOnly = source.SelectedIndex == 1; c.GameName = name.Checked;
         c.Replay = replay.Checked; c.Nvda = nvda.Checked; c.Level = level.Checked; c.Trim = trim.Checked; c.Update = update.Checked;
         c.MicMode = mic.SelectedIndex; c.MicId = ids[device.SelectedIndex]; c.MicVolume = Volumes[volume.SelectedIndex];
-        for (int i = 0; i < 4; i++) c.Hot[i] = hot[i].Value;
+        c.Before = (int)before.Value; c.After = (int)after.Value;
+        for (int i = 0; i < hot.Length; i++) c.Hot[i] = hot[i].Value;
         return c;
     }
     public void SaveStartup()
@@ -328,7 +362,10 @@ class MainForm : Form
     readonly List<string> best = new List<string>(); // melhores momentos, na ordem
     readonly ListBox list = new ListBox();
     readonly TextBox status = new TextBox();
-    readonly MenuItem recordItem = new MenuItem(), clipItem, markItem;
+    readonly MenuItem recordItem = new MenuItem(), clipItem, markItem, pauseItem, timeItem;
+    readonly ComboBox filter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+    const string All = "Todos os clipes", Best = "Só os melhores momentos", Others = "Clipes sem nome de jogo";
+    bool filling;
     readonly NotifyIcon tray = new NotifyIcon();
     readonly Player player = new Player();
     Config cfg;
@@ -354,8 +391,13 @@ class MainForm : Form
 
         Text = "Gravador de Clipes"; Font = new Font("Segoe UI", 11);
         ClientSize = new Size(700, 430); StartPosition = FormStartPosition.CenterScreen;
-        Controls.Add(new Label { Text = "&Lista de clipes:", Left = 12, Top = 10, Width = 300 });
-        list.SetBounds(12, 36, 676, 330); list.IntegralHeight = false;
+        Controls.Add(new Label { Text = "Mo&strar:", Left = 12, Top = 14, Width = 80 });
+        filter.SetBounds(95, 10, 593, 30); filter.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        filter.Items.AddRange(new object[] { All, Best }); filter.SelectedIndex = 0;
+        filter.SelectedIndexChanged += delegate { if (!filling) Try(delegate { Reload(null); Say(list.Items.Count == 1 ? "1 clipe." : list.Items.Count + " clipes."); }); };
+        Controls.Add(filter);
+        Controls.Add(new Label { Text = "&Lista de clipes:", Left = 12, Top = 48, Width = 300 });
+        list.SetBounds(12, 74, 676, 292); list.IntegralHeight = false;
         list.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         Controls.Add(list);
         Controls.Add(new Label { Text = "Situação:", Left = 12, Top = 384, Width = 80, Anchor = AnchorStyles.Bottom | AnchorStyles.Left });
@@ -365,7 +407,7 @@ class MainForm : Form
         list.KeyDown += ListKey;
         list.DoubleClick += delegate { Try(PlayPause); };
 
-        clipItem = Item("", SaveClip); markItem = Item("", MarkMoment);
+        clipItem = Item("", SaveClip); markItem = Item("", MarkMoment); pauseItem = Item("", PauseRecord); timeItem = Item("", TellTime);
         // Menus nativos do Windows: abrem com Alt e o NVDA lê bem.
         recordItem.Click += delegate { ToggleRecord(); };
         Menu = new MainMenu(new[] {
@@ -373,7 +415,10 @@ class MainForm : Form
                 recordItem,
                 clipItem,
                 markItem,
+                pauseItem,
+                timeItem,
                 new MenuItem("-"),
+                Item("Espaço &usado e limpeza", Clean),
                 Item("&Abrir pasta dos clipes", OpenFolder, Shortcut.CtrlO),
                 Item("&Esconder janela\tEsc", Hide),
                 Item("Sai&r do programa\tAlt+F4", Close) }),
@@ -383,13 +428,18 @@ class MainForm : Form
                 Item("&Avançar 5 segundos\tSeta para a direita", delegate { Skip(5000); }),
                 Item("Próxima &marca\tN", delegate { GoMark(1); }),
                 Item("Marca an&terior\tP", delegate { GoMark(-1); }),
+                Item("Pôr ou tirar marca neste ponto\tA", ToggleMark),
+                Item("Criar clipe em volta da marca\tC", delegate { ClipMarks(false); }),
+                Item("Criar um clipe para cada marca\tShift+C", delegate { ClipMarks(true); }),
                 new MenuItem("-"),
                 Item("Me&morizar o ponto onde começa o corte\tM", MarkStart),
+                Item("Memorizar o ponto onde o corte termina\tF", MarkEnd),
                 Item("&Ouvir trecho marcado", Preview, Shortcut.CtrlT),
                 Item("&Salvar trecho como novo clipe", Cut, Shortcut.CtrlS),
+                Item("Tirar o trecho e &juntar o resto", CutOut, Shortcut.CtrlR),
                 new MenuItem("-"),
                 Item("Pôr ou tirar dos melhores &momentos\tB", ToggleBest),
-                Item("&Juntar os melhores momentos", JoinBest, Shortcut.CtrlB),
+                Item("Juntar os mel&hores momentos", JoinBest, Shortcut.CtrlB),
                 Item("Abrir no mini &editor\tE", EditCurrent),
                 Item("Salvar como &vídeo com título\tV", MakeVideo),
                 Item("Copiar o ú&ltimo vídeo criado", CopyVideo, Shortcut.CtrlShiftC),
@@ -429,6 +479,13 @@ class MainForm : Form
         return (h > 0 ? h + " h " : "") + m + " min " + t + " s";
     }
 
+    // Com décimos, para cortes precisos.
+    public static string Fine(double s)
+    {
+        s = Math.Round(s, 1); int m = (int)(s / 60);
+        return (m > 0 ? m + " min " : "") + (s - m * 60).ToString("0.#") + (m > 0 ? " s" : " segundos");
+    }
+
     // ---------- Início e fim ----------
     protected override void SetVisibleCore(bool value)
     {
@@ -450,20 +507,21 @@ class MainForm : Form
         if (cfg.Update) LookForUpdate(false);
         if (failed != "") { Sounds.Error.Play(); Say("Outro programa já usa estes atalhos, então eles não vão funcionar aqui:" + failed); }
     }
-    void FreeHotkeys() { for (int i = 1; i <= 7; i++) UnregisterHotKey(Handle, i); }
+    void FreeHotkeys() { for (int i = 1; i <= 9; i++) UnregisterHotKey(Handle, i); }
     string Hotkeys()
     {
-        // 1 a 4 são os atalhos escolhidos; 5 a 7, as teclas F.
+        // 1 a 6 são os atalhos escolhidos; 7 a 9, as teclas F.
         string failed = "";
         FreeHotkeys();
         clipItem.Visible = cfg.Replay;
         clipItem.Text = "&Salvar o que já passou\t" + Config.KeyText(cfg.Hot[2]);
         markItem.Text = "&Marcar este momento\t" + Config.KeyText(cfg.Hot[3]);
-        for (int i = 0; i < 7; i++)
+        timeItem.Text = "&Falar o tempo de gravação\t" + Config.KeyText(cfg.Hot[5]); UpdateRecord();
+        for (int i = 0; i < 9; i++)
         {
-            if (i % 4 == 2 && !cfg.Replay) continue; // só existe com a opção ligada
-            Keys k = i < 4 ? cfg.Hot[i] : Keys.Control | Keys.Alt | Extra[i - 4];
-            if (i >= 4 && Array.IndexOf(cfg.Hot, k) >= 0) continue;
+            if (i % 6 == 2 && !cfg.Replay) continue; // só existe com a opção ligada
+            Keys k = i < 6 ? cfg.Hot[i] : Keys.Control | Keys.Alt | Extra[i - 6];
+            if (i >= 6 && Array.IndexOf(cfg.Hot, k) >= 0) continue;
             if (!HotkeyBox.Register(Handle, i + 1, k)) failed += " " + Config.KeyText(k);
         }
         return failed;
@@ -489,8 +547,8 @@ class MainForm : Form
     {
         if (m.Msg == 0x0312)
         {
-            int id = m.WParam.ToInt32(); if (id > 4) id -= 4;
-            if (id == 1) ToggleRecord(); else if (id == 2) ShowMe(); else if (id == 3) SaveClip(); else if (id == 4) MarkMoment();
+            int id = m.WParam.ToInt32(); if (id > 6) id -= 6;
+            if (id == 1) ToggleRecord(); else if (id == 2) ShowMe(); else if (id == 3) SaveClip(); else if (id == 4) MarkMoment(); else if (id == 5) Try(PauseRecord); else if (id == 6) Try(TellTime);
         }
         else if (m.Msg == Program.ShowMsg) ShowMe();
         else if (m.Msg == Program.CloseMsg && !rec.Recording && Application.OpenForms.Count == 1) Ui(Close); // pedido do instalador
@@ -568,6 +626,19 @@ class MainForm : Form
         if (n == 0) { Sounds.Error.Play(); Say("Só dá para marcar um momento durante a gravação."); return; }
         Sounds.Mark.Play(); Say("Momento marcado, " + n + (n == 1 ? " marca." : " marcas."));
     }
+    void PauseRecord()
+    {
+        bool p = rec.TogglePause(); (p ? Sounds.Pause : Sounds.Resume).Play();
+        Say(p ? "Gravação em pausa. " + Config.KeyText(cfg.Hot[4]) + " continua." : "Continuando a gravação."); UpdateRecord();
+    }
+    void TellTime()
+    {
+        double done, limit; bool paused; string m = "Não está gravando.";
+        if (rec.Progress(out done, out limit, out paused))
+            m = (paused ? "Em pausa. Já gravou " : "Gravando há ") + Spoken(Math.Floor(done)) + "." + (limit > 0 ? " Faltam " + Spoken(Math.Ceiling(limit - done)) + "." : "");
+        Say(m);
+        if (Form.ActiveForm == null) Nvda.Speak(m);
+    }
     void SaveClip()
     {
         int pid; string title = FileTitle(Front(out pid), "Clipe");
@@ -595,21 +666,63 @@ class MainForm : Form
         });
         UpdateRecord();
     }
-    void UpdateRecord() { recordItem.Text = (rec.Recording ? "&Parar e salvar gravação" : "&Iniciar gravação") + "\t" + Config.KeyText(cfg.Hot[0]); }
+    void UpdateRecord()
+    {
+        recordItem.Text = (rec.Recording ? "&Parar e salvar gravação" : "&Iniciar gravação") + "\t" + Config.KeyText(cfg.Hot[0]);
+        double a, b; bool p; pauseItem.Enabled = rec.Progress(out a, out b, out p);
+        pauseItem.Text = (p ? "&Continuar gravação" : "Pausar &gravação") + "\t" + Config.KeyText(cfg.Hot[4]);
+    }
     void OpenFolder() { Directory.CreateDirectory(rec.Folder); Process.Start("explorer.exe", "\"" + rec.Folder + "\""); }
 
     // ---------- Lista ----------
     ClipItem Current { get { return (ClipItem)list.SelectedItem; } }
     ClipItem Need() { if (Current == null) throw new Exception("não há clipe selecionado."); return Current; }
 
+    // O nome do jogo é o que vem antes da data no arquivo.
+    static string GameOf(string path)
+    {
+        var m = Regex.Match(Path.GetFileNameWithoutExtension(path), @"^(.+?) \d{4}-\d\d-\d\d \d\d-\d\d-\d\d");
+        string g = m.Success ? m.Groups[1].Value : "";
+        return g == "" || g == "Clipe" || g == "Gravação" ? Others : g;
+    }
+    bool InFilter(string path)
+    {
+        string f = (string)filter.SelectedItem;
+        return f == All || (f == Best ? best.Contains(path) : string.Equals(GameOf(path), f, StringComparison.OrdinalIgnoreCase));
+    }
+    // Atualiza as opções de "Mostrar" só quando mudam os jogos.
+    void FillFilter()
+    {
+        var games = new List<string>(); bool others = false;
+        if (Directory.Exists(rec.Folder))
+            foreach (string p in Directory.GetFiles(rec.Folder))
+            {
+                string x = Path.GetExtension(p).ToLowerInvariant(); if (x != ".mp3" && x != ".wav") continue;
+                string g = GameOf(p);
+                if (g == Others) others = true; else if (!games.Exists(delegate(string y) { return string.Equals(y, g, StringComparison.OrdinalIgnoreCase); })) games.Add(g);
+            }
+        games.Sort(StringComparer.CurrentCultureIgnoreCase);
+        games.Insert(0, All); games.Insert(1, Best); if (others) games.Add(Others);
+        bool same = games.Count == filter.Items.Count;
+        for (int i = 0; same && i < games.Count; i++) same = games[i] == (string)filter.Items[i];
+        if (same) return;
+        string now = (string)filter.SelectedItem;
+        filling = true;
+        filter.Items.Clear(); filter.Items.AddRange(games.ToArray());
+        filter.SelectedIndex = Math.Max(0, games.IndexOf(now));
+        filling = false;
+    }
     void Reload(string select)
     {
+        FillFilter();
+        // Um clipe novo precisa aparecer, mesmo se for de outro jogo.
+        if (select != null && !InFilter(select)) { filling = true; filter.SelectedIndex = 0; filling = false; }
         var items = new List<ClipItem>();
         if (Directory.Exists(rec.Folder))
             foreach (string p in Directory.GetFiles(rec.Folder))
             {
                 string x = Path.GetExtension(p).ToLowerInvariant();
-                if (x != ".mp3" && x != ".wav") continue;
+                if (x != ".mp3" && x != ".wav" || !InFilter(p)) continue;
                 string t = Path.GetFileNameWithoutExtension(p);
                 try { t += ", " + Spoken(Media.Seconds(p)); } catch (Exception) { t += ", não consegui ler"; }
                 List<int> mk; if (marks.TryGetValue(Path.GetFileName(p), out mk)) t += mk.Count == 1 ? ", 1 marca" : ", " + mk.Count + " marcas";
@@ -632,8 +745,15 @@ class MainForm : Form
     }
     void ListKey(object s, KeyEventArgs e)
     {
-        if (e.Modifiers != Keys.None) return;
-        if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) Try(PlayPause);
+        int dir = e.KeyCode == Keys.Left ? -1 : e.KeyCode == Keys.Right ? 1 : 0;
+        if (e.Modifiers == Keys.Shift && dir != 0) Try(delegate { Skip(dir * 1000); });
+        else if (e.Modifiers == Keys.Control && dir != 0) Try(delegate { Skip(dir * 100); });
+        else if (e.Modifiers == Keys.Shift && e.KeyCode == Keys.C) Try(delegate { ClipMarks(true); });
+        else if (e.Modifiers != Keys.None) return;
+        else if (e.KeyCode == Keys.A) Try(ToggleMark);
+        else if (e.KeyCode == Keys.C) Try(delegate { ClipMarks(false); });
+        else if (e.KeyCode == Keys.F) Try(MarkEnd);
+        else if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) Try(PlayPause);
         else if (e.KeyCode == Keys.M) Try(MarkStart);
         else if (e.KeyCode == Keys.N) Try(delegate { GoMark(1); });
         else if (e.KeyCode == Keys.P) Try(delegate { GoMark(-1); });
@@ -660,7 +780,7 @@ class MainForm : Form
         if (!other && player.Playing)
         {
             player.Pause();
-            if (markStart >= 0 && !preview) { EndHere(); Say("Corte de " + Spoken(markStart / 1000.0) + " até " + Spoken(markEnd / 1000.0) + ". Ctrl+S salva."); }
+            if (markStart >= 0 && !preview) { EndHere(); Say("Corte de " + Fine(markStart / 1000.0) + " até " + Fine(markEnd / 1000.0) + ". Ctrl+S salva."); }
             return;
         }
         int pos = player.Pos;
@@ -695,14 +815,21 @@ class MainForm : Form
     void GoTo(int to)
     {
         bool on = player.Playing; to = Math.Max(0, Math.Min(player.Length, to));
-        if (on && to < player.Length) player.Play(to, -1); else { player.Seek(to); Say(Spoken(to / 1000.0)); }
+        if (on && to < player.Length) player.Play(to, -1); else { player.Seek(to); Say(Fine(to / 1000.0)); }
     }
     // M memoriza o começo; o ponto onde a pessoa para de tocar vira o fim.
     void MarkStart()
     {
         OpenCurrent();
         markStart = player.Pos; markEnd = -1; preview = false;
-        Say("Ponto memorizado em " + Spoken(markStart / 1000.0));
+        Say("Ponto memorizado em " + Fine(markStart / 1000.0));
+    }
+    // F ajusta o fim com precisão, depois de andar com as setas.
+    void MarkEnd()
+    {
+        OpenCurrent();
+        if (markStart < 0) throw new Exception("aperte M primeiro, no ponto onde o corte começa.");
+        EndHere(); Say("Corte de " + Fine(markStart / 1000.0) + " até " + Fine(markEnd / 1000.0) + ". Ctrl+S salva.");
     }
     void EndHere()
     {
@@ -725,9 +852,69 @@ class MainForm : Form
         int a, b; Range(out a, out b);
         string src = Need().Path, dst = Output.Unique(rec.Folder, Path.GetFileNameWithoutExtension(src) + " corte", Path.GetExtension(src));
         try { Media.Cut(src, dst, a / 1000.0, b / 1000.0); } catch { File.Delete(dst); throw; }
+        KeepMarks(src, dst, a, b, false);
         player.Close(); markFile = null;
         Reload(dst); Sounds.Clip.Play();
         Say("Trecho de " + Spoken((b - a) / 1000.0) + " salvo como novo clipe. O original continua na lista.");
+    }
+
+    // Leva as marcas para um clipe novo: só as do trecho, ou só as de fora dele.
+    void KeepMarks(string src, string dst, int a, int b, bool outside)
+    {
+        List<int> l; if (!marks.TryGetValue(Path.GetFileName(src), out l)) return;
+        var n = new List<int>();
+        foreach (int x in l)
+            if (outside) { if (x < a) n.Add(x); else if (x > b) n.Add(x - (b - a)); }
+            else if (x >= a && x <= b) n.Add(x - a);
+        if (n.Count > 0) { marks[Path.GetFileName(dst)] = n; SaveMarks(); }
+    }
+    void CutOut()
+    {
+        int a, b; Range(out a, out b);
+        string src = Need().Path; var c = cfg;
+        player.Close(); markFile = null; Say("Tirando o trecho.");
+        new Thread(delegate()
+        {
+            try
+            {
+                string p = Studio.Remove(rec.Folder, src, a, b, c); Sounds.Clip.Play();
+                Ui(delegate { Try(delegate { KeepMarks(src, p, a, b, true); Reload(p); Say("Pronto: novo clipe sem " + Fine((b - a) / 1000.0) + ". O original continua na lista."); }); });
+            }
+            catch (Exception e) { Sounds.Error.Play(); Ui(delegate { Say("Não consegui tirar o trecho: " + e.Message); }); }
+        }).Start();
+    }
+    void ToggleMark()
+    {
+        OpenCurrent();
+        string k = Path.GetFileName(player.File); int p = player.Pos; bool on = player.Playing;
+        List<int> l; if (!marks.TryGetValue(k, out l)) l = new List<int>();
+        // Parado em cima de uma marca, tira; senão, põe uma nova.
+        int i = on ? -1 : l.FindIndex(delegate(int x) { return Math.Abs(x - p) <= 60; });
+        if (i >= 0) l.RemoveAt(i); else { l.Add(p); l.Sort(); }
+        if (l.Count > 0) marks[k] = l; else marks.Remove(k);
+        SaveMarks(); Reload(null);
+        Sounds.Mark.Play(); Say((i >= 0 ? "Marca tirada. " : "Marca em " + Fine(p / 1000.0) + ". ") + (l.Count == 1 ? "1 marca." : l.Count + " marcas."));
+    }
+    // Salva um clipe em volta da marca mais próxima, ou de todas.
+    void ClipMarks(bool every)
+    {
+        OpenCurrent();
+        string src = player.File; int pos = player.Pos, len = player.Length;
+        List<int> l; if (!marks.TryGetValue(Path.GetFileName(src), out l) || l.Count == 0) throw new Exception("este clipe não tem marcas. A põe uma.");
+        var use = new List<int>(l);
+        if (!every) { use.Sort(delegate(int x, int y) { return Math.Abs(x - pos).CompareTo(Math.Abs(y - pos)); }); use.RemoveRange(1, use.Count - 1); }
+        int made = 0;
+        foreach (int m in use)
+        {
+            int a = Math.Max(0, m - cfg.Before * 1000), b = Math.Min(len, m + cfg.After * 1000);
+            if (b <= a) continue;
+            string dst = Output.Unique(rec.Folder, Path.GetFileNameWithoutExtension(src) + " marca " + (l.IndexOf(m) + 1), Path.GetExtension(src));
+            try { Media.Cut(src, dst, a / 1000.0, b / 1000.0); } catch { File.Delete(dst); throw; }
+            KeepMarks(src, dst, a, b, false); made++;
+        }
+        if (made == 0) throw new Exception("o clipe ficou vazio.");
+        Reload(null); Sounds.Clip.Play();
+        Say(every ? (made == 1 ? "1 clipe criado." : made + " clipes criados.") : "Clipe da marca " + (l.IndexOf(use[0]) + 1) + " salvo na lista.");
     }
 
     // ---------- Melhores momentos e vídeo ----------
@@ -775,6 +962,8 @@ class MainForm : Form
         {
             if (d.ShowDialog(this) != DialogResult.OK) return;
             if (d.Job.Title == "") d.Job.Title = title;
+            cfg.Remember = d.Remember; cfg.Intro = d.Remember ? d.Job.Intro ?? "" : ""; cfg.Music = d.Remember ? d.Job.Music ?? "" : "";
+            Try(delegate { cfg.Save(configPath); });
             Create(d.Job, true);
         }
     }
@@ -842,6 +1031,31 @@ class MainForm : Form
         if (best.Remove(p)) SaveBest();
         Reload(null); Say("Clipe enviado para a Lixeira.");
     }
+    void Clean()
+    {
+        var clips = new List<string>(); var videos = new List<string>(); long cs = 0, vs = 0;
+        if (Directory.Exists(rec.Folder))
+            foreach (string p in Directory.GetFiles(rec.Folder))
+            {
+                string x = Path.GetExtension(p).ToLowerInvariant(); if (x != ".mp3" && x != ".wav") continue;
+                clips.Add(p); cs += new FileInfo(p).Length;
+            }
+        if (Directory.Exists(VideoFolder)) foreach (string p in Directory.GetFiles(VideoFolder, "*.mp4")) { videos.Add(p); vs += new FileInfo(p).Length; }
+        using (var d = new CleanDialog("Clipes: " + clips.Count + ", " + CleanDialog.Amount(cs) + ". Vídeos: " + videos.Count + ", " + CleanDialog.Amount(vs) + "."))
+        {
+            if (d.ShowDialog(this) != DialogResult.OK) return;
+            var old = new List<string>(); long size = 0; var limit = DateTime.Now.AddDays(-d.Days);
+            foreach (string p in clips) if (File.GetLastWriteTime(p) < limit && !(d.Keep && best.Contains(p))) old.Add(p);
+            if (d.Videos) foreach (string p in videos) if (File.GetLastWriteTime(p) < limit) old.Add(p);
+            foreach (string p in old) size += new FileInfo(p).Length;
+            if (old.Count == 0) { Say("Não há nada tão antigo para limpar."); return; }
+            if (MessageBox.Show(this, "Mandar para a Lixeira " + (old.Count == 1 ? "1 arquivo" : old.Count + " arquivos") + ", " + CleanDialog.Amount(size) + "?", "Limpeza", MessageBoxButtons.YesNo, MessageBoxIcon.None, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            player.Close(); int n = 0;
+            try { foreach (string p in old) { FileSystem.DeleteFile(p, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin); marks.Remove(Path.GetFileName(p)); best.Remove(p); n++; } }
+            finally { SaveMarks(); SaveBest(); }
+            Say((n == 1 ? "1 arquivo enviado" : n + " arquivos enviados") + " para a Lixeira. O espaço volta quando ela for esvaziada.");
+        }
+    }
     void Settings()
     {
         using (var d = new SettingsDialog(cfg))
@@ -856,10 +1070,10 @@ class MainForm : Form
     }
     void Help()
     {
-        MessageBox.Show(this, "Em qualquer lugar, até dentro do jogo:\n" + Config.KeyText(cfg.Hot[0]) + ": gravar pelo tempo escolhido nas configurações. De novo: parar antes e salvar.\n" + Config.KeyText(cfg.Hot[1]) + ": mostrar esta janela.\n" + Config.KeyText(cfg.Hot[3]) + ": marcar um momento durante a gravação." +
+        using (var d = new HelpDialog("Teclas do programa", "Em qualquer lugar, até dentro do jogo:\n" + Config.KeyText(cfg.Hot[0]) + ": gravar pelo tempo escolhido nas configurações. De novo: parar antes e salvar.\n" + Config.KeyText(cfg.Hot[1]) + ": mostrar esta janela.\n" + Config.KeyText(cfg.Hot[3]) + ": marcar um momento durante a gravação.\n" + Config.KeyText(cfg.Hot[4]) + ": pausar a gravação e continuar.\n" + Config.KeyText(cfg.Hot[5]) + ": falar há quanto tempo está gravando." +
             (cfg.Replay ? "\n" + Config.KeyText(cfg.Hot[2]) + ": salvar os últimos minutos como clipe." : "") + "\n\n" +
-            "Na lista de clipes:\nEnter ou Espaço: tocar ou pausar.\nSetas esquerda e direita: voltar ou avançar 5 segundos.\nN e P: próxima marca e marca anterior.\nM: memorizar onde o corte começa.\nEspaço, para parar: marca onde o corte termina.\nCtrl+T: ouvir o trecho marcado.\nCtrl+S: salvar o trecho como novo clipe.\nB: pôr ou tirar dos melhores momentos.\nCtrl+B: juntar os melhores momentos.\nE: mini editor, com abertura, narração e música.\nV: salvar como vídeo com título.\nCtrl+Shift+C: copiar o último vídeo.\nCtrl+C: copiar o arquivo.\nF2: renomear.\nDelete: apagar.\n\n" +
-            "Outras:\nAlt: abrir os menus.\nCtrl+P: configurações.\nCtrl+O: abrir a pasta.\nEsc: esconder a janela.", "Teclas do programa");
+            "Na lista de clipes:\nEnter ou Espaço: tocar ou pausar.\nSetas esquerda e direita: voltar ou avançar 5 segundos.\nShift com as setas: 1 segundo.\nCtrl com as setas: 1 décimo de segundo.\nN e P: próxima marca e marca anterior.\nA: pôr uma marca neste ponto, ou tirar a que estiver nele.\nC: criar um clipe em volta da marca mais próxima.\nShift+C: criar um clipe para cada marca.\nM: memorizar onde o corte começa.\nEspaço, para parar: marca onde o corte termina.\nF: marcar o fim do corte no ponto atual, depois de ajustar com as setas.\nCtrl+T: ouvir o trecho marcado.\nCtrl+S: salvar o trecho como novo clipe.\nCtrl+R: criar um clipe sem o trecho, com o resto junto.\nB: pôr ou tirar dos melhores momentos.\nCtrl+B: juntar os melhores momentos.\nE: mini editor, com abertura, narração e música.\nV: salvar como vídeo com título.\nCtrl+Shift+C: copiar o último vídeo.\nCtrl+C: copiar o arquivo.\nF2: renomear.\nDelete: apagar.\n\n" +
+            "Outras:\nAlt: abrir os menus.\nCtrl+P: configurações.\nCtrl+O: abrir a pasta.\nEsc: esconder a janela.")) d.ShowDialog(this);
     }
 }
 

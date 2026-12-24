@@ -12,7 +12,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Gravador de Clipes")]
 [assembly: AssemblyProduct("Gravador de Clipes")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 class Release { public Version Version; public string Url, Hash, Notes; }
 

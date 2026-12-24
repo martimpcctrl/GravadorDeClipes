@@ -100,12 +100,14 @@ class EditorDialog : RowDialog
     readonly Button intro = new Button(), noIntro = new Button(), talk = new Button(), noTalk = new Button(), music = new Button(), noMusic = new Button(), listen = new Button();
     readonly ComboBox gameVol, talkVol, musicVol, kind;
     readonly CheckBox duck = new CheckBox { Checked = true };
+    readonly CheckBox remember = new CheckBox();
     readonly TextBox title = new TextBox { MaxLength = 150 }, sub = new TextBox { MaxLength = 150 };
     readonly Label status = new Label();
     readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 200 };
     readonly Player player = new Player();
     readonly Config cfg;
     public readonly EditJob Job;
+    public bool Remember { get { return remember.Checked; } }
     Narrator narrator; string joined; bool synced, busy, previewing;
 
     public EditorDialog(List<string> clips, string name, string temp, Config c) : base("Mini editor")
@@ -115,8 +117,14 @@ class EditorDialog : RowDialog
         Two(intro, ChooseIntro, noIntro, "Tirar a&bertura", delegate { Job.Intro = null; });
         Two(talk, Talk, noTalk, "&Apagar narração", delegate { Job.Clean(); Job.Narration = null; });
         Two(music, ChooseMusic, noMusic, "Tirar mú&sica", delegate { Job.Music = null; });
+        if (c.Remember)
+        {
+            if (File.Exists(c.Intro)) Job.Intro = c.Intro;
+            if (File.Exists(c.Music)) Job.Music = c.Music;
+        }
         gameVol = Vol("Volume do &jogo:", 100); talkVol = Vol("Volume da na&rração:", 100); musicVol = Vol("Volume da m&úsica:", 25);
-        duck.Text = "Abaixar o jogo e a música enquanto eu &falo"; duck.SetBounds(12, y, 570, 30); Controls.Add(duck); y += 36;
+        duck.Text = "Abaixar o jogo e a música enquanto eu &falo"; duck.SetBounds(12, y, 570, 30); Controls.Add(duck); y += 34;
+        remember.Text = "&Lembrar a abertura e a música para os próximos"; remember.Checked = c.Remember; remember.SetBounds(12, y, 570, 30); Controls.Add(remember); y += 36;
         listen.SetBounds(12, y, 573, 34); listen.Click += delegate { Do(Listen); }; Controls.Add(listen); y += 42;
         title.Text = name; Row("&Título:", title);
         kind = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };

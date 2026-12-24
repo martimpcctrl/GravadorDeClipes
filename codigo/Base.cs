@@ -85,26 +85,53 @@ class WavFile : IDisposable
     public void Dispose() { try { Header(); } finally { fs.Dispose(); } }
 }
 
-// ---------- Sons de confirmação ----------
-static class Sounds
+// Arquivos que vão dentro do programa e são copiados para a pasta temporária na hora de usar.
+static class Packed
 {
-    public static readonly SoundPlayer Clip = Make(880, 1320), Start = Make(523, 659, 784), End = Make(784, 659, 523), Error = Make(220, 0, 220), Mark = Make(1568), Soon = Make(988, 0, 988);
-    static SoundPlayer Make(params int[] notes)
+    public static string Get(string resource, string file)
     {
-        const int rate = 44100, len = rate * 9 / 100;
-        var ms = new MemoryStream(); var w = new BinaryWriter(ms);
-        int bytes = notes.Length * len * 2;
-        w.Write(0x46464952); w.Write(36 + bytes); w.Write(0x45564157); w.Write(0x20746D66); w.Write(16);
-        w.Write((short)1); w.Write((short)1); w.Write(rate); w.Write(rate * 2); w.Write((short)2); w.Write((short)16);
-        w.Write(0x61746164); w.Write(bytes);
-        foreach (int hz in notes)
-            for (int i = 0; i < len; i++)
-            {
-                double env = Math.Min(1, Math.Min(i, len - i) / 400.0);
-                w.Write((short)(Math.Sin(2 * Math.PI * hz * i / rate) * env * 7000));
-            }
-        ms.Position = 0;
-        var p = new SoundPlayer(ms); p.Load(); return p;
+        var m = new MemoryStream();
+        using (var r = typeof(Packed).Assembly.GetManifestResourceStream(resource)) r.CopyTo(m);
+        byte[] want = m.ToArray();
+        string dir = Path.Combine(Path.GetTempPath(), "GravadorDeClipes"), p = Path.Combine(dir, file);
+        Directory.CreateDirectory(dir);
+        if (!File.Exists(p) || Convert.ToBase64String(File.ReadAllBytes(p)) != Convert.ToBase64String(want)) File.WriteAllBytes(p, want);
+        return p;
     }
 }
 
+// ---------- Fala do NVDA ----------
+// Usa a biblioteca oficial do NVDA, que fala mesmo com o jogo na frente.
+static class Nvda
+{
+    const string Dll = "nvdaControllerClient64.dll";
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr LoadLibrary(string path);
+    [DllImport(Dll)] static extern int nvdaController_testIfRunning();
+    [DllImport(Dll, CharSet = CharSet.Unicode)] static extern int nvdaController_speakText(string text);
+    static bool loaded;
+
+    static void Load()
+    {
+        if (loaded) return;
+        if (LoadLibrary(Packed.Get("nvda", Dll)) == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+        loaded = true;
+    }
+    public static void Speak(string text)
+    {
+        Load();
+        if (nvdaController_testIfRunning() != 0) throw new Exception("o NVDA não está aberto.");
+        if (nvdaController_speakText(text) != 0) throw new Exception("o NVDA não conseguiu falar.");
+    }
+}
+
+// ---------- Sons de confirmação ----------
+// Ficam na pasta "sons" e vão dentro do programa. Subir quer dizer começar ou continuar; descer, parar ou pausar.
+static class Sounds
+{
+    public static readonly SoundPlayer Start = Load("comecar"), End = Load("parar"), Pause = Load("pausar"), Resume = Load("continuar"),
+        Clip = Load("salvo"), Mark = Load("marca"), Soon = Load("aviso"), Error = Load("erro");
+    static SoundPlayer Load(string name)
+    {
+        var p = new SoundPlayer(typeof(Sounds).Assembly.GetManifestResourceStream("som_" + name)); p.Load(); return p;
+    }
+}
